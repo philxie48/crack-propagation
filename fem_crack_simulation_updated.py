@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
 """
+LEGACY - kept for reference. Use phase_field_staggered.py instead (history field,
+energy split, converged staggered iterations; see README "Status and known issues").
+
 Updated FEM Crack Propagation Simulation using Robust Mesh
 - Uses robust mesh with pre-defined crack void geometry
 - Sets φ = 0 everywhere initially (since crack void is in mesh)

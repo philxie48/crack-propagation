@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
 """
+LEGACY - kept for reference. Use phase_field_staggered.py instead (history field,
+energy split, converged staggered iterations; see README "Status and known issues").
+
 Newton-Raphson FEM Crack Propagation Simulation
 - Uses Newton-Raphson iteration to solve the coupled nonlinear system
 - Implements residual-based formulation with convergence checking

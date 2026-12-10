@@ -13,7 +13,9 @@ Both simulations use the same robust mesh generation system and implement advanc
 
 > **Status and known issues (Dec 2026)**
 > - **Fixed:** the shape-function gradients used `J⁻¹` instead of `J⁻ᵀ` (∂N/∂x = J⁻ᵀ ∂N/∂ξ) in all solvers. Results and figures produced before this fix are not valid. A patch test now covers this: `python tests/test_shape_functions.py`.
-> - **Open:** the positive energy uses no tension/compression split; irreversibility is not enforced through a history field; the "direct" solver does a single linear solve per step without a convergence check; the electro-mechanical coupling term is not yet physically calibrated. A staggered solver with history field and energy split, plus benchmark verification (Miehe et al. 2010 shear/tension tests), is in progress.
+> - **New (recommended) mechanical solver:** [`phase_field_staggered.py`](phase_field_staggered.py) — staggered alternate minimisation with a history field (irreversibility), tension/compression energy split (Amor or spectral), convergence check in every load step, and load–displacement output. Built on the tested core [`fe_core.py`](fe_core.py); see [Staggered solver](#-staggered-solver-recommended) below.
+> - **Legacy:** `fem_crack_simulation_updated.py` (single linear solve per step with ad-hoc coupling blocks) and `fem_crack_simulation_newton_raphson.py` (inconsistent Jacobian, Δt-dependent penalty) are kept for reference only.
+> - **Open:** the electro-mechanical coupling term in `electric_mechanical.py` is not yet physically calibrated, and it still uses the legacy formulation.
 
 ## 🏗️ Simulation Workflow
 
@@ -72,6 +74,57 @@ python electric_mechanical.py
 ├── pure_mechanical.md                      # Pure mechanical workflow documentation
 ├── electric-mechanical.md                  # Electro-mechanical workflow documentation
 ├── fem_parallel_utils.py                   # CPU cores detection 
+├── fe_core.py                              # Tested P1 core: J⁻ᵀ gradients, vectorised assembly, Dirichlet elimination
+├── phase_field_staggered.py                # Staggered AT2 solver: history field + energy split (recommended)
+├── meshes.py                               # Structured / single-edge-notched meshes (no Gmsh needed)
+├── benchmarks/miehe_sent.py                # Miehe et al. (2010) notched tension / shear benchmarks
+└── tests/                                  # Patch tests, homogeneous-bar peak stress, irreversibility, FD checks
+```
+
+## 🧪 Staggered Solver (recommended)
+
+```bash
+python phase_field_staggered.py                     # shear test on robust_crack.npz
+python phase_field_staggered.py --mode tension --split spectral --umax 1e-5 --nsteps 200
+python benchmarks/miehe_sent.py tension             # or: shear
+python tests/test_fe_core.py; python tests/test_phase_field.py   # or: python -m pytest tests
+```
+
+**Formulation** (plane strain, small strain; "hybrid" scheme of Ambati et al. 2015):
+
+```
+u-problem:    ∇ · [ g(φ) σ₀(ε) ] = 0,              g(φ) = (1 − φ)² + k
+φ-problem:    −Gc l₀ ∇²φ + (Gc/l₀ + 2H) φ = 2H
+history:      H(x, t) = max_{s ≤ t} ψ⁺(ε(x, s))    (irreversibility, Miehe et al. 2010)
+split:        Amor (volumetric–deviatoric) or Miehe (spectral) ψ = ψ⁺ + ψ⁻
+```
+
+Each load step alternates u-solve → H update → φ-solve until the displacement residual, evaluated with the updated φ, is below `--tol` (relative to the reaction force). Output in `results/<case>/`: `load_displacement.csv` (reaction force per unit thickness, staggered iterations, residual, energies), `load_displacement.png`, `phase_field.png`, `fields.npz`.
+
+**Verification** (`tests/`):
+- patch tests: linear fields and linear displacements reproduced to machine precision on distorted meshes; rigid-body modes in the stiffness null space;
+- homogeneous bar: peak stress matches the AT2 closed form σ_max = (9/16)·√(E·Gc / (3·l₀)) to < 0.1 %;
+- irreversibility: H and φ do not decrease on unloading;
+- reaction force equals the finite-difference derivative of the elastic energy with respect to the applied displacement;
+- a converged staggered step satisfies both the u- and φ-equations.
+
+**Results (coarse benchmarks, l₀ = 15 µm, h = l₀/2 = 7.5 µm, spectral split, every load step converged to tol = 10⁻⁴):**
+
+| Case | Mesh | Peak reaction | at δ | Wall time |
+|---|---|---|---|---|
+| Notched tension (`benchmarks/miehe_sent.py tension`) | 6 365 nodes | 0.747 kN/mm | 5.98 µm | 2 min |
+| Notched shear (`benchmarks/miehe_sent.py shear`) | 12 261 nodes | 0.426 kN/mm | 10.0 µm | 59 min |
+| Shear on `robust_crack.npz` (smoke test, Gc = 4 kN/m, l₀ = 12.5 µm, Amor) | 5 889 nodes | 470 kN/m | 12.6 µm | 24 min |
+
+Tension: straight crack, brutal failure in a single step (307 staggered iterations). Shear: the crack curves from the notch tip towards the bottom-right corner, as in Miehe et al. (2010). The serrations after the peak come from the coarse load increments and mesh; these are not yet converged studies (next: refine h and Δδ, and compare quantitatively with the published curves).
+
+| | |
+|---|---|
+| ![tension](results/miehe_tension_spectral/load_displacement.png) | ![tension phase field](results/miehe_tension_spectral/phase_field.png) |
+| ![shear](results/miehe_shear_spectral/load_displacement.png) | ![shear phase field](results/miehe_shear_spectral/phase_field.png) |
+
+**Mesh requirement:** the element size along the *whole* crack path must be h ≲ l₀/2. `robust_crack.npz` (l₀ = 12.5 µm) is refined at the notch tip only (≈ 11–17 µm ahead of it), so results on it are a smoke test, not converged; use `meshes.sent_mesh` or refine the Gmsh mesh along the expected path.
+
 ## 🔧 Technical Specifications
 
 ### Material Properties
