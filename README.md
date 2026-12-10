@@ -15,7 +15,8 @@ Both simulations use the same robust mesh generation system and implement advanc
 > - **Fixed:** the shape-function gradients used `J⁻¹` instead of `J⁻ᵀ` (∂N/∂x = J⁻ᵀ ∂N/∂ξ) in all solvers. Results and figures produced before this fix are not valid. A patch test now covers this: `python tests/test_shape_functions.py`.
 > - **New (recommended) mechanical solver:** [`phase_field_staggered.py`](phase_field_staggered.py) — staggered alternate minimisation with a history field (irreversibility), tension/compression energy split (Amor or spectral), convergence check in every load step, and load–displacement output. Built on the tested core [`fe_core.py`](fe_core.py); see [Staggered solver](#-staggered-solver-recommended) below.
 > - **Legacy:** `fem_crack_simulation_updated.py` (single linear solve per step with ad-hoc coupling blocks) and `fem_crack_simulation_newton_raphson.py` (inconsistent Jacobian, Δt-dependent penalty) are kept for reference only.
-> - **Open:** the electro-mechanical coupling term in `electric_mechanical.py` is not yet physically calibrated, and it still uses the legacy formulation.
+> - **With current:** `phase_field_staggered.py --current` solves the current flow through the cracking body at every load step (one-way coupling: the crack redirects the current; the current does not change the mechanics). See [Without vs with current](#without-current-vs-with-current).
+> - **Open:** a two-way electro-mechanical coupling needs a physical mechanism (e.g. Joule heating → thermal expansion, or electromigration). The coupling terms in the legacy `electric_mechanical.py` (½ε₀|E|² energy, Gc − B·V²) are not physically grounded and are not used by the new solver.
 
 ## 🏗️ Simulation Workflow
 
@@ -52,6 +53,10 @@ python fem_crack_simulation_updated.py
 - **Output**: Time series visualization of displacement, phase field, and strain energy
 
 ### Step 2B: Electro-Mechanical Simulation  
+
+**Recommended:** `python phase_field_staggered.py --current` (staggered solver + current flow at every step, one-way coupling; see [Without vs with current](#without-current-vs-with-current)).
+
+Legacy version:
 ```bash
 python electric_mechanical.py
 ```
@@ -76,6 +81,8 @@ python electric_mechanical.py
 ├── fem_parallel_utils.py                   # CPU cores detection 
 ├── fe_core.py                              # Tested P1 core: J⁻ᵀ gradients, vectorised assembly, Dirichlet elimination
 ├── phase_field_staggered.py                # Staggered AT2 solver: history field + energy split (recommended)
+├── electric_conduction.py                  # Current flow through the cracking body (one-way coupling)
+├── visualize.py                            # Field figures (mechanical, electric, force + voltage)
 ├── meshes.py                               # Structured / single-edge-notched meshes (no Gmsh needed)
 ├── benchmarks/miehe_sent.py                # Miehe et al. (2010) notched tension / shear benchmarks
 └── tests/                                  # Patch tests, homogeneous-bar peak stress, irreversibility, FD checks
@@ -87,7 +94,8 @@ python electric_mechanical.py
 python phase_field_staggered.py                     # shear test on robust_crack.npz
 python phase_field_staggered.py --mode tension --split spectral --umax 1e-5 --nsteps 200
 python benchmarks/miehe_sent.py tension             # or: shear
-python tests/test_fe_core.py; python tests/test_phase_field.py   # or: python -m pytest tests
+python phase_field_staggered.py --current           # same, plus current flow every step
+python tests/test_fe_core.py; python tests/test_phase_field.py; python tests/test_electric.py   # or: python -m pytest tests
 ```
 
 **Formulation** (plane strain, small strain; "hybrid" scheme of Ambati et al. 2015):
@@ -106,7 +114,8 @@ Each load step alternates u-solve → H update → φ-solve until the displaceme
 - homogeneous bar: peak stress matches the AT2 closed form σ_max = (9/16)·√(E·Gc / (3·l₀)) to < 0.1 %;
 - irreversibility: H and φ do not decrease on unloading;
 - reaction force equals the finite-difference derivative of the elastic energy with respect to the applied displacement;
-- a converged staggered step satisfies both the u- and φ-equations.
+- a converged staggered step satisfies both the u- and φ-equations;
+- current flow: uniform-current strip reproduces V = j₀(L − x)/σ₀ and the Joule power I²R exactly; current in = current out; a longer crack raises the electrode voltage.
 
 **Results (coarse benchmarks, l₀ = 15 µm, h = l₀/2 = 7.5 µm, spectral split, every load step converged to tol = 10⁻⁴):**
 
@@ -122,6 +131,28 @@ Tension: straight crack, brutal failure in a single step (307 staggered iteratio
 |---|---|
 | ![tension](results/miehe_tension_spectral/load_displacement.png) | ![tension phase field](results/miehe_tension_spectral/phase_field.png) |
 | ![shear](results/miehe_shear_spectral/load_displacement.png) | ![shear phase field](results/miehe_shear_spectral/phase_field.png) |
+
+### Without current vs with current
+
+Shear test on `robust_crack.npz` (E = 210 GPa, ν = 0.3, Gc = 4 kN/m, l₀ = 12.5 µm, Amor split, 250 steps to δ = 25 µm, all converged, 38 min):
+
+```bash
+python phase_field_staggered.py --mode shear --current --umax 2.5e-5 --nsteps 250 --out results/robust_crack_shear_amor
+```
+
+**Without current**: displacement, phase field, stored elastic energy density g(φ)ψ and deformed shape. The crack kinks downward from the notch tip (peak 470 kN/m at δ = 12.6 µm) and separates the specimen at δ ≈ 22.9 µm, after which the upper block moves rigidly and the stored energy is released.
+
+![mechanical fields](results/robust_crack_shear_amor/fields_mechanical.png)
+
+**With current** (σ₀ = 8.7 MS/m, j₀ = 10⁸ A/m² in through the left edge above the notch, out below it, right edge grounded, all other boundaries and the crack faces insulated): the current has to go around the notch and crowds at the crack tip, where the current density and Joule heating peak. As the crack grows, the current is pushed around it.
+
+![electric fields](results/robust_crack_shear_amor/fields_electric.png)
+
+The voltage between the two electrodes is a non-destructive measure of crack growth: it stays at ≈ 16.4 mV while the specimen is intact, starts rising when the crack initiates (18.9 mV at the force peak) and doubles to 34.7 mV just before separation. After separation (last row) the only remaining path between the electrodes runs through the grounded right edge, so the jump to 98 mV is an artefact of the boundary conditions.
+
+![force and voltage](results/robust_crack_shear_amor/electric_response.png)
+
+The coupling is **one-way**: the mechanical fields are identical with and without current. Peak Joule heating density at the crack tip is ~10¹¹ W/m³; whether this matters mechanically requires a thermal model (two-way coupling, not implemented).
 
 **Mesh requirement:** the element size along the *whole* crack path must be h ≲ l₀/2. `robust_crack.npz` (l₀ = 12.5 µm) is refined at the notch tip only (≈ 11–17 µm ahead of it), so results on it are a smoke test, not converged; use `meshes.sent_mesh` or refine the Gmsh mesh along the expected path.
 

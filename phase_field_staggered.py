@@ -201,7 +201,9 @@ def square_bcs(nodes, mode, tol=1e-9):
 # Driver
 # ----------------------------------------------------------------------------
 def run(solver, fixed, unit, load_dofs, deltas, out_dir, tol=1e-5, max_iter=2000,
-        snapshots=6, verbose=True):
+        snapshots=6, verbose=True, electric=None):
+    """Run all load steps. If `electric` (an electric_conduction.ElectricConduction) is given,
+    the current flow through the cracking body is also solved after every step (one-way)."""
     os.makedirs(out_dir, exist_ok=True)
     rows = []
     snap_steps = set(np.linspace(0, len(deltas) - 1, snapshots).astype(int).tolist())
@@ -212,19 +214,26 @@ def run(solver, fixed, unit, load_dofs, deltas, out_dir, tol=1e-5, max_iter=2000
         info = solver.step(fixed, delta * unit, tol=tol, max_iter=max_iter)
         Fr = info["reaction"][load_dofs].sum()
         el, fr = solver.total_energy()
-        rows.append(dict(step=n, delta=delta, reaction=Fr, iterations=info["iterations"],
-                         residual=info["residual"], converged=info["converged"],
-                         phi_max=solver.phi.max(), phi_min=solver.phi.min(),
-                         elastic_energy=el, fracture_energy=fr,
-                         seconds=time.perf_counter() - ts))
+        row = dict(step=n, delta=delta, reaction=Fr, iterations=info["iterations"],
+                   residual=info["residual"], converged=info["converged"],
+                   phi_max=solver.phi.max(), phi_min=solver.phi.min(),
+                   elastic_energy=el, fracture_energy=fr)
+        if electric is not None:
+            e = electric.solve(solver.phi)
+            row.update(voltage_drop=e["dV"], joule_power=e["joule_power"])
+        row["seconds"] = time.perf_counter() - ts
+        rows.append(row)
         if n in snap_steps:
             saved[f"phi_{n:04d}"] = solver.phi.copy()
             saved[f"u_{n:04d}"] = solver.u.copy()
+            if electric is not None:
+                saved[f"V_{n:04d}"] = e["V"]
         if verbose:
             flag = "" if info["converged"] else "  NOT CONVERGED"
+            extra = f"  dV={row['voltage_drop']:.3e} V" if electric is not None else ""
             print(f"step {n:4d}  delta={delta:.4e}  F={Fr:.4e}  it={info['iterations']:4d}  "
-                  f"res={info['residual']:.1e}  phi_max={solver.phi.max():.3f}  "
-                  f"({rows[-1]['seconds']:.2f} s){flag}", flush=True)
+                  f"res={info['residual']:.1e}  phi_max={solver.phi.max():.3f}{extra}  "
+                  f"({row['seconds']:.2f} s){flag}", flush=True)
     total = time.perf_counter() - t0
 
     with open(os.path.join(out_dir, "load_displacement.csv"), "w", newline="") as fh:
@@ -232,8 +241,11 @@ def run(solver, fixed, unit, load_dofs, deltas, out_dir, tol=1e-5, max_iter=2000
         w.writeheader()
         w.writerows(rows)
     np.savez_compressed(os.path.join(out_dir, "fields.npz"), nodes=solver.nodes,
-                        triangles=solver.tris, H=solver.H, **saved)
+                        triangles=solver.tris, H=solver.H,
+                        deltas=np.array([r["delta"] for r in rows]), **saved)
     plot_results(solver, rows, saved, out_dir)
+    import visualize
+    visualize.field_figures(out_dir, solver.mat, electric)
     if verbose:
         n_bad = sum(not r["converged"] for r in rows)
         print(f"done: {len(rows)} steps in {total:.1f} s, {n_bad} not converged; "
@@ -283,6 +295,8 @@ def main():
     p.add_argument("--tol", type=float, default=1e-5)
     p.add_argument("--max-iter", type=int, default=2000)
     p.add_argument("--out", default=None)
+    p.add_argument("--current", action="store_true",
+                   help="also solve the current flow (j0 = 1e8 A/m^2, left electrodes) every step")
     a = p.parse_args()
 
     mesh = np.load(a.mesh)
@@ -290,9 +304,16 @@ def main():
     solver = StaggeredPhaseField(nodes, tris, Material(), split=a.split)
     fixed, unit, load = square_bcs(nodes, a.mode)
     deltas = np.linspace(0.0, a.umax, a.nsteps + 1)[1:]
-    out = a.out or os.path.join("results", f"{os.path.splitext(os.path.basename(a.mesh))[0]}_{a.mode}_{a.split}")
-    print(f"mesh: {len(nodes)} nodes, {len(tris)} elements; mode={a.mode}, split={a.split}")
-    run(solver, fixed, unit, load, deltas, out, tol=a.tol, max_iter=a.max_iter)
+    electric = None
+    if a.current:
+        import electric_conduction
+        electric = electric_conduction.default_conduction(nodes, tris)
+    tag = "_current" if a.current else ""
+    out = a.out or os.path.join(
+        "results", f"{os.path.splitext(os.path.basename(a.mesh))[0]}_{a.mode}_{a.split}{tag}")
+    print(f"mesh: {len(nodes)} nodes, {len(tris)} elements; mode={a.mode}, split={a.split}, "
+          f"current={'on' if a.current else 'off'}")
+    run(solver, fixed, unit, load, deltas, out, tol=a.tol, max_iter=a.max_iter, electric=electric)
 
 
 if __name__ == "__main__":
