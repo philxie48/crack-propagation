@@ -143,7 +143,7 @@ class FEMCrackSimulationUpdated:
         J_inv = np.linalg.inv(J)
         
         # Shape function derivatives in physical coordinates
-        dN_dx = J_inv @ np.array([[-1, 1, 0], [-1, 0, 1]])
+        dN_dx = J_inv.T @ np.array([[-1, 1, 0], [-1, 0, 1]])  # dN/dx = J^-T dN/dxi
         
         # B matrix for displacement (strain-displacement)
         B_u = np.zeros((3, 6))  # 3 strains, 6 DOFs (2 per node)

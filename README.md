@@ -11,6 +11,10 @@ This repository provides two complementary crack propagation simulation approach
 
 Both simulations use the same robust mesh generation system and implement advanced phase field modeling with penalty-based irreversibility constraints.
 
+> **Status and known issues (Dec 2026)**
+> - **Fixed:** the shape-function gradients used `J⁻¹` instead of `J⁻ᵀ` (∂N/∂x = J⁻ᵀ ∂N/∂ξ) in all solvers. Results and figures produced before this fix are not valid. A patch test now covers this: `python tests/test_shape_functions.py`.
+> - **Open:** the positive energy uses no tension/compression split; irreversibility is not enforced through a history field; the "direct" solver does a single linear solve per step without a convergence check; the electro-mechanical coupling term is not yet physically calibrated. A staggered solver with history field and energy split, plus benchmark verification (Miehe et al. 2010 shear/tension tests), is in progress.
+
 ## 🏗️ Simulation Workflow
 
 ### Step 1: Mesh Generation
@@ -42,12 +46,12 @@ python fem_crack_simulation_updated.py
 - **Workflow Documentation**: [`pure_mechanical.md`](pure_mechanical.md)
 - **Algorithm**: Coupled mechanical-phase field system with penalty method
 - **Loading**: Prescribed shear displacement at top boundary
-- **Difference**: Direct method always converges; Newton-Raphson is exact nonlinear but may fail to converge
+- **Difference**: The direct method performs one linear solve per step (no convergence check); Newton-Raphson iterates on the nonlinear system but may fail to converge
 - **Output**: Time series visualization of displacement, phase field, and strain energy
 
 ### Step 2B: Electro-Mechanical Simulation  
 ```bash
-python fem_electric_simulation.py
+python electric_mechanical.py
 ```
 
 **Purpose**: Simulates crack propagation driven by combined electrical and mechanical forces
@@ -81,7 +85,7 @@ python fem_electric_simulation.py
 - **Time step**: Δt = 1.0 s (quasi-static)
 - **Integration**: 3-point Gauss quadrature
 - **Solver**: Direct sparse (UMFPACK)
-- **Solution Method**: Direct stiffness matrix (no iteration required)
+- **Solution Method**: Single linear solve per step (direct) or Newton-Raphson
 
 ### Boundary Conditions
 
@@ -134,7 +138,7 @@ pip install numpy scipy matplotlib gmsh meshio
 
 4. **Run electro-mechanical simulation**:
    ```bash
-   python fem_electric_simulation.py
+   python electric_mechanical.py
    # Select: 1 (test mode) or 2 (full simulation)
    ```
    Results saved as `electric_fem_step_*.png` files.
@@ -156,10 +160,10 @@ pip install numpy scipy matplotlib gmsh meshio
 ## 🧮 Mathematical Framework
 
 ### Phase Field Evolution
-Both simulations solve the phase field equation with penalty-based irreversibility:
+Both simulations solve the AT2 phase field equation (degradation g(φ) = (1−φ)²) with a penalty term for irreversibility (φ̇ ≥ 0):
 
 ```
-Gc l₀ ∇²φ - (Gc/l₀)φ + 2ψ(ε) + η/(m∆t)⟨φ̇⟩₋ᵐ = 2ψ(ε)
+Gc l₀ ∇²φ − (Gc/l₀) φ + 2(1−φ) ψ(ε) − (η/Δt) ⟨φ̇⟩₋ = 0
 ```
 
 **Pure Mechanical**: ψ(ε) = elastic energy density  
@@ -202,7 +206,7 @@ Degraded conductivity equation:
 - **Proper rigid body constraints**: Minimal artificial constraints
 
 ### Numerical Stability
-- **Penalty method**: Robust irreversibility enforcement (η = 4×10⁶)
+- **Penalty method**: Irreversibility penalty (η = 4×10⁶; to be replaced by a history field, see Status above)
 - **Residual stiffness**: Prevents singularity (k = 1×10⁻⁶)
 - **Phase field bounds**: φ ∈ [0,1] enforced
 - **Mesh-independent crack representation**
@@ -219,7 +223,7 @@ Degraded conductivity equation:
 Edit material properties, time steps, and simulation duration in the respective simulation files:
 - `fem_crack_simulation_newton_raphson.py` (lines 43-83)
 - `fem_crack_simulation_updated.py` (lines 36-56)
-- `fem_electric_simulation.py` (lines 37-74)
+- `electric_mechanical.py` (lines 37-74)
 
 ### Mesh Parameters  
 Modify crack geometry and mesh refinement in:

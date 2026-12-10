@@ -153,7 +153,7 @@ def compute_element_residuals_batch(element_indices, nodes, elements, u, phi, ph
             continue
         
         J_inv = inv(J)
-        dN_dx = J_inv @ np.array([[-1, 1, 0], [-1, 0, 1]])
+        dN_dx = J_inv.T @ np.array([[-1, 1, 0], [-1, 0, 1]])  # dN/dx = J^-T dN/dxi
         
         # B matrix for displacement
         B_u = np.zeros((3, 6))
