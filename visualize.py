@@ -176,6 +176,69 @@ def field_figures(out_dir, material, electric=None):
     plt.close(fig)
 
 
+def overview_figure(out_dir, material, electric, path, delta_um=20.0):
+    """One-row summary for the README: crack path and stored energy without current,
+    current flow with current, and force + electrode voltage vs displacement."""
+    plt, Triangulation, LinearTriInterpolator = _setup()
+    from phase_field_staggered import energy_split
+
+    data = np.load(os.path.join(out_dir, "fields.npz"))
+    nodes, tris, deltas = data["nodes"], data["triangles"].astype(np.int64), data["deltas"]
+    steps = [int(k.split("_")[1]) for k in data.files if k.startswith("phi_")]
+    n = min(steps, key=lambda s: abs(deltas[s] * 1e6 - delta_um))
+    u, phi, V = data[f"u_{n:04d}"], data[f"phi_{n:04d}"], data[f"V_{n:04d}"]
+    grads, area = fe_core.p1_gradients(nodes, tris)
+    B = fe_core.strain_displacement(grads)
+    tri = Triangulation(nodes[:, 0] * 1e3, nodes[:, 1] * 1e3, tris)
+    ext = (0, nodes[:, 0].max() * 1e3, 0, nodes[:, 1].max() * 1e3)
+    d_um = deltas[n] * 1e6
+
+    eps = np.einsum("eij,ej->ei", B, u[fe_core.vector_dofs(tris)])
+    psi, _ = energy_split(eps, material.lam, material.mu, "none")
+    g = fe_core.integral_of_square(1.0 - phi[tris], area) / area + material.k
+    dens = np.log10(np.maximum(g * psi, 1.0))
+    sig = electric.conductivity(phi)
+    j = -sig[:, None] * np.einsum("eai,ea->ei", grads, V[tris])
+    jmag = np.log10(np.maximum(np.hypot(j[:, 0], j[:, 1]), 1.0))
+    gx = np.linspace(0, ext[1], 160)
+    GX, GY = np.meshgrid(gx, gx)
+    jn = _nodal_average(nodes, tris, area, j)
+    jx = LinearTriInterpolator(tri, jn[:, 0])(GX, GY).filled(0.0)
+    jy = LinearTriInterpolator(tri, jn[:, 1])(GX, GY).filled(0.0)
+
+    fig, ax = plt.subplots(1, 4, figsize=(17, 4.0), gridspec_kw={"width_ratios": [1, 1, 1, 1.25]})
+    c = ax[0].tripcolor(tri, phi, shading="gouraud", cmap="viridis", vmin=0, vmax=1)
+    fig.colorbar(c, ax=ax[0], shrink=0.85, label="phase field φ (1 = cracked)")
+    _clean(ax[0], f"(a) No current: crack path, δ = {d_um:.0f} µm", ext)
+    c = ax[1].tripcolor(tri, facecolors=dens, cmap="inferno", vmin=dens.max() - 4, vmax=dens.max())
+    fig.colorbar(c, ax=ax[1], shrink=0.85, label="log₁₀ stored energy [J/m³]")
+    _clean(ax[1], "(b) No current: elastic energy", ext)
+    c = ax[2].tripcolor(tri, facecolors=jmag, cmap="magma", vmin=jmag.max() - 2.5, vmax=jmag.max())
+    ax[2].streamplot(gx, gx, jx, jy, color="w", linewidth=0.5, density=1.1, arrowsize=0.6)
+    fig.colorbar(c, ax=ax[2], shrink=0.85, label="log₁₀ |j| [A/m²]")
+    _clean(ax[2], "(c) With current: current flow", ext)
+
+    with open(os.path.join(out_dir, "load_displacement.csv")) as fh:
+        rows = list(csv.DictReader(fh))
+    d = np.array([float(r["delta"]) for r in rows]) * 1e6
+    F = np.array([float(r["reaction"]) for r in rows]) * 1e-3
+    dV = np.array([float(r["voltage_drop"]) for r in rows]) * 1e3
+    ax[3].plot(d, F, color="tab:blue", lw=1.6)
+    ax[3].set_xlabel("applied shear displacement δ [µm]")
+    ax[3].set_ylabel("reaction force [kN/m]", color="tab:blue")
+    ax[3].axvline(d_um, color="0.5", ls=":", lw=1)
+    a2 = ax[3].twinx()
+    a2.plot(d, dV, color="tab:red", lw=1.6)
+    a2.set_ylabel("electrode voltage [mV]", color="tab:red")
+    a2.set_ylim(dV.min() * 0.95, np.percentile(dV, 90) * 1.15)   # hide the post-separation jump
+    ax[3].set_title("(d) Force and voltage vs displacement", fontsize=9)
+    ax[3].grid(alpha=0.3)
+    fig.tight_layout()
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    fig.savefig(path, dpi=140)
+    plt.close(fig)
+
+
 if __name__ == "__main__":
     from phase_field_staggered import Material
     out = sys.argv[1]

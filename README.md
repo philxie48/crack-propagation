@@ -2,6 +2,10 @@
 
 A comprehensive finite element method (FEM) implementation for simulating crack propagation using phase field modeling, supporting both pure mechanical and electro-mechanical driving forces.
 
+![Overview: crack propagation without and with current](figures/overview.png)
+
+*Notched 1 mm × 1 mm steel plate under shear (bottom clamped, top displaced by δ). **(a)** The crack (phase field φ → 1) kinks downward from the notch tip. **(b)** Stored elastic energy: released behind the crack, concentrated at its tip. **(c)** With an electric current injected above the notch and extracted below it, the current must flow around the crack and crowds at its tip. **(d)** The reaction force peaks at δ ≈ 12.6 µm and drops as the crack grows, while the voltage between the electrodes rises — an electrical signature of crack growth. Full field plots: [Without vs with current](#without-current-vs-with-current).*
+
 ## 📋 Overview
 
 This repository provides two complementary crack propagation simulation approaches:
